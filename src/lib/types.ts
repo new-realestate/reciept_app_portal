@@ -20,17 +20,36 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethodType, string> = {
 
 export interface JwtClaims {
   sub: string;
-  tenant_id: string;
+  /** null for a platform super admin who isn't acting as a business. */
+  tenant_id: string | null;
   role: UserRole;
   exp: number;
+  /** Platform super admin. */
+  sa?: boolean;
+  /** Set on the short-lived token a super admin gets when acting as a business. */
+  imp?: boolean;
+  act_tenant_id?: string;
+  act_tenant_name?: string;
 }
 
 export interface AuthSession {
   token: string;
   userId: string;
-  tenantId: string;
+  tenantId: string | null;
   role: UserRole;
   email: string;
+  isSuperadmin: boolean;
+  /** The business a super admin is acting as, or null. */
+  impersonating: { tenantId: string; businessName: string } | null;
+}
+
+/** GET /users/me */
+export interface Me {
+  id: string;
+  full_name: string;
+  email: string;
+  role: UserRole;
+  signature_image_url: string | null;
 }
 
 export interface SignupPayload {
@@ -67,9 +86,14 @@ export interface Tenant {
   bank_name: string | null;
   bank_account_number: string | null;
   default_currency: string;
+  receipt_template: ReceiptTemplate;
+  timezone?: string;
 }
 
+export type ReceiptTemplate = "classic" | "modern";
+
 export interface TenantUpdatePayload {
+  receipt_template?: ReceiptTemplate;
   business_name?: string;
   po_box?: string;
   physical_address?: string;
@@ -142,6 +166,9 @@ export interface DeliveryAttempt {
 
 export interface ReceiptDetail extends Receipt {
   delivery_attempts: DeliveryAttempt[];
+  customer_name: string | null;
+  customer_phone: string | null;
+  business_name: string | null;
 }
 
 export interface SendReceiptPayload {
@@ -159,4 +186,5 @@ export interface ReceiptListFilters {
 
 export interface ApiErrorBody {
   detail?: string | { msg: string; loc: (string | number)[] }[];
+  error?: { message?: string; status_code?: number };
 }

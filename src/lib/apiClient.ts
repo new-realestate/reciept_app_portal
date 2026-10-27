@@ -6,6 +6,8 @@ export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "https://recie
 );
 
 const TOKEN_STORAGE_KEY = "receipt_portal_token";
+// While a super admin acts as a business, their own token waits here.
+const ADMIN_TOKEN_STORAGE_KEY = "receipt_portal_admin_token";
 
 export class ApiError extends Error {
   status: number;
@@ -31,6 +33,18 @@ export function setStoredToken(token: string | null) {
   }
 }
 
+export function getStoredAdminToken(): string | null {
+  return localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredAdminToken(token: string | null) {
+  if (token) {
+    localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+  }
+}
+
 /** Fired whenever the API rejects a request with 401, so the app can clear the session. */
 export type UnauthorizedListener = () => void;
 let unauthorizedListener: UnauthorizedListener | null = null;
@@ -39,11 +53,14 @@ export function onUnauthorized(listener: UnauthorizedListener) {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   auth?: boolean;
   isForm?: boolean;
   query?: Record<string, string | number | undefined | null>;
+  headers?: Record<string, string>;
+  /** Called with the raw response before the body is parsed (e.g. to read X-Total-Count). */
+  onResponse?: (response: Response) => void;
 }
 
 function buildQuery(query?: RequestOptions["query"]): string {
@@ -59,6 +76,8 @@ function buildQuery(query?: RequestOptions["query"]): string {
 }
 
 function extractMessage(body: ApiErrorBody | undefined, fallback: string): string {
+  // The API wraps HTTP errors as { error: { message } }; request-validation errors keep FastAPI's { detail }.
+  if (body?.error?.message) return body.error.message;
   if (!body?.detail) return fallback;
   if (typeof body.detail === "string") return body.detail;
   if (Array.isArray(body.detail) && body.detail.length > 0) {
@@ -68,9 +87,9 @@ function extractMessage(body: ApiErrorBody | undefined, fallback: string): strin
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, auth = true, isForm = false, query } = options;
+  const { method = "GET", body, auth = true, isForm = false, query, headers: extraHeaders, onResponse } = options;
 
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...extraHeaders };
   if (!isForm) headers["Content-Type"] = "application/json";
 
   if (auth) {
@@ -88,6 +107,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   } catch {
     throw new ApiError("Could not reach the server. Check your connection and try again.", 0);
   }
+
+  onResponse?.(response);
 
   if (response.status === 204) {
     return undefined as T;
@@ -116,4 +137,27 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   return json as T;
+}
+
+/** Downloads a protected file (e.g. an invoice PDF) using the session token and saves it. */
+export async function downloadAuthedFile(path: string, filename: string): Promise<void> {
+  const token = getStoredToken();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new ApiError("Could not reach the server. Check your connection and try again.", 0);
+  }
+  if (!response.ok) {
+    if (response.status === 401) unauthorizedListener?.();
+    throw new ApiError(`Could not download the file (${response.status}).`, response.status);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
